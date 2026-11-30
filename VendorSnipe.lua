@@ -1285,10 +1285,15 @@ end
 local RecordPurchase
 function RecordPurchase(o, spent, item, late)
   -- A buyout from the Buyout deals tab is always a buyout of the whole listing (items) or of the
-  -- confirmed quantity (stackable goods). So: quantity = the listing's quantity, paid = the gold
-  -- that really left your bags, profit = vendor value of that quantity - paid.
+  -- confirmed quantity (stackable goods). The purchase itself is confirmed by gold leaving the bags
+  -- (or the game's success event), but the amount paid is the listing's price: the gold change
+  -- seen at that moment can be only part of it (e.g. one item's price for a stack of 11).
+  -- So: profit = (vendor price - buyout price per item) x quantity = vendor value - listing price.
   local qty = o.qty
   local value = o.value
+  local paid = o.total or o.cost
+  if spent ~= paid then D("gold change seen", spent, "listing price", paid, "- counting the listing price") end
+  spent = paid
   Buy.spent, Buy.value, Buy.count, Buy.items = Buy.spent + spent, Buy.value + value, Buy.count + 1, Buy.items + qty
   if o.kind == "bid" then
     session.bids, session.bidHeld, session.bidValue = session.bids + 1, session.bidHeld + spent, session.bidValue + value
@@ -1309,7 +1314,7 @@ end
 
 local function Finalize(spent)
   local o = Buy.inflight
-  Buy.inflight, Buy.money, Buy.confirmWait, Buy.settle = nil, nil, nil, nil
+  Buy.inflight, Buy.money, Buy.confirmWait = nil, nil, nil
   if Buy.offers and Buy.offers[1] == o then table.remove(Buy.offers, 1) end
   if o then RecordPurchase(o, spent, Buy.item) end
   ShowOffer()
@@ -1323,26 +1328,12 @@ local function DropInflight(msg)
   ShowOffer()
 end
 
-local SETTLE_TIME = 1.5   -- seconds without further gold changes before a purchase is counted
-
 -- Called by success events and by gold changes while a purchase is in flight.
 local function CheckBought()
   if Buy.state ~= "buying" or not Buy.money or not Buy.inflight then return end
   local spent = Buy.money - GetMoney()
   if spent > 0 then
-    -- A purchase from several sellers (stackable goods) takes the gold in several steps. Count it
-    -- once the whole quoted price has left, or once no more gold has left for SETTLE_TIME seconds,
-    -- so the purchase is never counted with only part of what was paid.
-    local o = Buy.inflight
-    local quoted = o.total or o.cost or 0
-    if quoted > 0 and spent >= quoted * 0.99 then Finalize(spent) return end
-    local token = {}
-    Buy.settle = token
-    D("gold left so far", spent, "of quoted", quoted, "- waiting for the rest")
-    C_Timer.After(SETTLE_TIME, function()
-      if Buy.settle ~= token or Buy.state ~= "buying" or Buy.inflight ~= o or not Buy.money then return end
-      Finalize(Buy.money - GetMoney())
-    end)
+    Finalize(spent)   -- gold left: the purchase went through (RecordPurchase counts the listing price)
     return
   end
   -- the game reported success but the gold hasn't changed yet: wait for it (max 3 s)
