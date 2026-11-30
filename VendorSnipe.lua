@@ -951,15 +951,15 @@ local function ShowOffer()
   if o.kind == "bid" then
     SetState("ready", string.format("Bid %s on %dx %s (%s)", ShortMoney(o.cost), o.qty, ItemName(Buy.item), TIME_LABELS[o.timeLeft] or "?"))
   else
-    local total = o.total or o.cost
-    local each
     if o.kind == "item" then
-      each = (o.unit or (total / math.max(o.qty, 1)))             -- one listing: its price per item
-      each = ShortMoney(each) .. " each"
+      -- one item per purchase; the listing may have more left for the next clicks
+      local left = o.qty > 1 and string.format(" (%d left in this listing)", o.qty) or ""
+      SetState("ready", string.format("Buy 1x %s - %s%s", ItemName(Buy.item), ShortMoney(o.unit or o.cost), left))
     else
-      each = "avg " .. ShortMoney(total / math.max(o.qty, 1))     -- several listings at different prices
+      local total = o.total or o.cost
+      SetState("ready", string.format("Buy %dx %s - %s (avg %s)", o.qty, ItemName(Buy.item), ShortMoney(total),
+        ShortMoney(total / math.max(o.qty, 1))))
     end
-    SetState("ready", string.format("Buy %dx %s - %s (%s)", o.qty, ItemName(Buy.item), ShortMoney(total), each))
   end
 end
 
@@ -1079,8 +1079,11 @@ local function OnItemResults()
       local profit = math.min(value - info.buyoutAmount, value - info.buyoutAmount * q)
       D("  #" .. i, "qty", q, "buyout", info.buyoutAmount, "vendor value", value, "profit", profit)
       if profit >= min then
+        -- A listing of several items (e.g. "11x Manual") is sold ONE item per purchase at the
+        -- per-item buyout (user-verified: 1 item arrived, one item's price was charged). So the
+        -- offer stays until all its items are bought, one click each. qty = items left in it.
         offers[#offers + 1] = { kind = "item", auctionID = info.auctionID, cost = info.buyoutAmount,
-                                unit = info.buyoutAmount, total = info.buyoutAmount * q,
+                                unit = info.buyoutAmount, total = info.buyoutAmount,
                                 qty = q, value = value, profit = profit }
       end
     end
@@ -1090,7 +1093,7 @@ local function OnItemResults()
   -- Replace the scan's numbers on the row with the live ones.
   local qty, cost, profit = 0, 0, 0
   for _, o in ipairs(offers) do
-    qty, cost, profit = qty + o.qty, cost + (o.total or o.cost), profit + o.profit
+    qty, cost, profit = qty + o.qty, cost + (o.unit or o.cost) * o.qty, profit + o.profit
   end
   -- The live search reports prices PER ITEM, the Full Scan per listing: never mix them in the Cheapest
   -- column (that made it jump). The column keeps the Full Scan value; the live price goes to the tooltip.
@@ -1292,6 +1295,10 @@ function RecordPurchase(o, spent, item, late)
   local qty = o.qty
   local value = o.value
   local paid = o.total or o.cost
+  if o.kind == "item" then
+    qty, paid = 1, o.unit or o.cost
+    value = o.value / math.max(o.qty, 1)
+  end
   if spent ~= paid then D("gold change seen", spent, "listing price", paid, "- counting the listing price") end
   spent = paid
   Buy.spent, Buy.value, Buy.count, Buy.items = Buy.spent + spent, Buy.value + value, Buy.count + 1, Buy.items + qty
@@ -1315,8 +1322,17 @@ end
 local function Finalize(spent)
   local o = Buy.inflight
   Buy.inflight, Buy.money, Buy.confirmWait = nil, nil, nil
-  if Buy.offers and Buy.offers[1] == o then table.remove(Buy.offers, 1) end
   if o then RecordPurchase(o, spent, Buy.item) end
+  if Buy.offers and Buy.offers[1] == o then
+    if o.kind == "item" and o.qty > 1 then
+      -- one item bought; the rest of the listing is still for sale: the next click buys the next one
+      local each = o.value / o.qty
+      o.qty, o.value = o.qty - 1, o.value - each
+      o.profit = o.value - (o.unit or o.cost) * o.qty
+    else
+      table.remove(Buy.offers, 1)
+    end
+  end
   ShowOffer()
 end
 
@@ -1425,10 +1441,10 @@ local function BuyClick()
       SafeCall(C_AuctionHouse.PlaceBid, o.auctionID, o.cost)
       SetState("buying", "Bidding...")
     elseif o.kind == "item" then
-      -- The live search gives the price PER ITEM. Buying out needs the price of the WHOLE listing;
-      -- sending the per-item price for a stack would only place a (low) bid on it.
-      local amount = o.total or o.cost
-      Print("Buying " .. o.qty .. "x " .. ItemName(Buy.item) .. " for " .. Money(amount) .. "...")
+      -- One purchase = one item at the per-item buyout (the server sells listings of several
+      -- items one at a time), exactly like the Auction House's own Buy button.
+      local amount = o.unit or o.cost
+      Print("Buying 1x " .. ItemName(Buy.item) .. " for " .. Money(amount) .. "...")
       D("PlaceBid (buyout) auctionID", o.auctionID, "amount", amount, "per item", o.cost, "qty", o.qty)
       SafeCall(C_AuctionHouse.PlaceBid, o.auctionID, amount)
       SetState("buying", "Buying...")

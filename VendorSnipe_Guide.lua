@@ -40,7 +40,7 @@ ns.GuideText = table.concat({
   H .. "4. Buying" .. E,
   "WoW only allows a purchase from a real mouse click or key press, so no addon can buy a whole list by itself. Keep clicking " .. K .. "Buy Selected" .. E .. ". Each click does one step. The button always says Buy Selected (or Bid Selected); the status line just above it shows what the next click will do:",
   "- " .. K .. "Search: <item>" .. E .. " looks up the live listings, cheapest first.",
-  "- " .. K .. "Buy 3x Item - 1g 20s" .. E .. " buys one listing.",
+  "- " .. K .. "Buy 1x Item - 12s 47c" .. E .. " buys one item. A listing of several items (e.g. 11x of a recipe or manual) is sold one item per purchase, so it stays offered with (N left in this listing) and each click buys the next one.",
   "- Stackable goods (cloth, herbs, ore...) first get a price quote from the server, then show " .. K .. "Confirm 40x Item - 2g 5s" .. E .. ". That takes a second click.",
   "- When an item has no profitable listings left it is greyed out as " .. K .. "done" .. E .. " and the next item starts.",
   "- " .. K .. "Auto-search" .. E .. " (tick box at the top, on by default): when one item is finished, the next selected item is searched automatically, so almost every click buys something. Untick it, or type /vs auto, to search each item with a click. If the game ignores automatic searches, the addon asks for a click instead of skipping the item, and switches auto-search off for the session after two misses.",
