@@ -67,6 +67,7 @@ WoW only allows a purchase from a real mouse click or key press, so no addon can
 - **Watch** (top bar): between Full Scans, keeps checking your Buyout deals plus up to 60 **near misses** (items whose cheapest listing was at most 50% above the vendor price at the scan) live, round after round, with a short pause between searches. When something drops below vendor price you hear a sound, get a **New deal** line in chat, and the item is added to the list and ticked. Watch keeps running while you buy: when it finds a deal, the next **Buy Selected** click buys it (one listing per click, never automatically), and Watch carries on once the item is bought out. If you don't click within 20 s, the deal stays ticked and Watch moves on without waiting for it again. Watch stops by itself when a Full Scan is possible again (with a sound), or with **Stop watch** / **Stop** / closing the AH.
 - In the **Bid deals** tab, Watch checks your bid deals the same way. If a Full Scan is already possible, Watch checks the list just once.
 - **Stop** cancels at any time. A summary of money spent, vendor value and profit is printed in chat.
+- **This session** (line above the status line): adds up everything bought with the addon since you opened the Auction House: items, gold paid, vendor value and the possible profit once you sell them (bids are listed separately). The total is printed in chat when you close the Auction House, or any time with `/vs session`.
 
 **Tip:** make a macro containing `/click VendorSnipeBuyButton` and bind it to a key. Pressing the key counts as a real key press, so it's faster than clicking.
 
@@ -130,6 +131,7 @@ WoW only allows a purchase from a real mouse click or key press, so no addon can
 | `/vs min 50s` | Set the minimum profit |
 | `/vs tab [both\|off]` | Send messages to a VendorSnipe chat tab (`both` = tab + main chat, `off` = main chat only) |
 | `/vs watch` | Start/stop Watch (re-check deals and near misses until the next Full Scan) |
+| `/vs session` | Print this session's total: items bought, gold paid, vendor value and possible profit |
 | `/vs auto` | Switch auto-search of the next item on/off |
 | `/vs sell [bags]` | Sell all sellable items from the ticked bags, or only the listed bag numbers, e.g. `/vs sell 0 2` (vendor must be open, asks first) |
 | `/vs why [item]` | Explain why an item in your bags is or isn't sold by Sell All |

@@ -646,6 +646,47 @@ local Buy = { queue = {}, state = "idle", offers = nil, item = nil, key = nil, m
               keys = nil, keyIdx = 0, token = nil, money = nil,
               t = 0, spent = 0, value = 0, count = 0 }
 
+-- Session = from opening the Auction House until closing it: every purchase made with the addon in
+-- that time adds up here (across buying runs and Watch), shown in the window and printed on close.
+local session = { count = 0, items = 0, spent = 0, value = 0, bids = 0, bidHeld = 0, bidValue = 0 }
+
+local function SessionText()
+  local S = session
+  if S.count == 0 and S.bids == 0 then return "This session: nothing bought yet." end
+  local parts = {}
+  if S.count > 0 then
+    parts[#parts + 1] = string.format("bought %d items, paid %s, vendor value %s, |cff40ff40profit %s|r",
+      S.items, ShortMoney(S.spent), ShortMoney(S.value), ShortMoney(S.value - S.spent))
+  end
+  if S.bids > 0 then
+    parts[#parts + 1] = string.format("%d bids, %s held (profit %s if won)",
+      S.bids, ShortMoney(S.bidHeld), ShortMoney(S.bidValue - S.bidHeld))
+  end
+  return "This session: " .. table.concat(parts, " | ")
+end
+
+local function UpdateSession()
+  if ui and ui.session then ui.session:SetText(SessionText()) end
+end
+
+local function SessionSummary()
+  local S = session
+  if S.count == 0 and S.bids == 0 then return end
+  if S.count > 0 then
+    Print(string.format("Session total: bought %d items in %d purchases, paid %s. Vendor value %s, possible profit %s once sold.",
+      S.items, S.count, Money(S.spent), Money(S.value), Money(S.value - S.spent)))
+  end
+  if S.bids > 0 then
+    Print(string.format("Session bids: %d placed, %s held, possible profit %s if you win them.",
+      S.bids, Money(S.bidHeld), Money(S.bidValue - S.bidHeld)))
+  end
+end
+
+local function ResetSession()
+  for k in pairs(session) do session[k] = 0 end
+  UpdateSession()
+end
+
 local function ItemName(r)
   return r.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(r.itemID)) or ("item:" .. r.itemID)
 end
@@ -1274,6 +1315,13 @@ function RecordPurchase(o, spent, item, late)
   end
   local value = (o.value / math.max(o.qty, 1)) * qty
   Buy.spent, Buy.value, Buy.count, Buy.items = Buy.spent + spent, Buy.value + value, Buy.count + 1, Buy.items + qty
+  if o.kind == "bid" then
+    session.bids, session.bidHeld, session.bidValue = session.bids + 1, session.bidHeld + spent, session.bidValue + value
+  else
+    session.count, session.items = session.count + 1, session.items + qty
+    session.spent, session.value = session.spent + spent, session.value + value
+  end
+  UpdateSession()
   local prefix = late and "Late confirmation: " or ""
   if o.kind == "bid" then
     Print(string.format("%sBid placed on %dx %s: %s held%s (%s left). You win it if nobody outbids you.",
@@ -1828,7 +1876,7 @@ local function BuildUI()
 
   local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
   scroll:SetPoint("TOPLEFT", 10, -136)
-  scroll:SetPoint("BOTTOMRIGHT", -30, 58)
+  scroll:SetPoint("BOTTOMRIGHT", -30, 74)
   local content = CreateFrame("Frame", nil, scroll)
   content:SetSize(530, 1)
   scroll:SetScrollChild(content)
@@ -1841,6 +1889,14 @@ local function BuildUI()
   f.status:SetJustifyH("LEFT")
   f.status:SetWordWrap(false)
   f.status:SetText("Open the Auction House and press Full Scan.")
+
+  -- running total of everything bought since the Auction House was opened
+  f.session = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  f.session:SetPoint("BOTTOMLEFT", 14, 56)
+  f.session:SetWidth(550)
+  f.session:SetJustifyH("LEFT")
+  f.session:SetWordWrap(false)
+  f.session:SetText("This session: nothing bought yet.")
 
   local buy = CreateFrame("Button", "VendorSnipeBuyButton", f, "UIPanelButtonTemplate")
   buy:SetSize(440, 26)
@@ -2074,6 +2130,7 @@ function handlers.ADDON_LOADED(arg1)
 end
 
 function handlers.AUCTION_HOUSE_SHOW()
+  ResetSession()
   ui:ClearAllPoints()
   if AuctionHouseFrame then
     ui:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
@@ -2096,6 +2153,7 @@ function handlers.AUCTION_HOUSE_CLOSED()
   ui:Hide()
   if Buy.watching then StopWatch("stopped: Auction House closed") end
   if Buy.state ~= "idle" then ResetBuy() end
+  SessionSummary()
   if phase == "waiting" then
     -- Keep listening: if the data still arrives it is processed normally.
     Print("Auction House closed before the scan data arrived. VendorSnipe keeps listening; if nothing arrives, reopen the AH and the cooldown is cleared.")
@@ -2325,6 +2383,8 @@ SlashCmdList.VENDORSNIPE = function(msg)
     dump(keys[1], keys[2])
   elseif cmd == "watch" then
     ToggleWatch()
+  elseif cmd == "session" then
+    if session.count == 0 and session.bids == 0 then Print("Nothing bought this session yet.") else SessionSummary() end
   elseif cmd == "auto" then
     VendorSnipeDB.autoSearch = VendorSnipeDB.autoSearch == false
     if VendorSnipeDB.autoSearch then autoBlocked, autoFails = false, 0 end
