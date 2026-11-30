@@ -57,14 +57,14 @@ To update, download the new zip and replace the old `VendorSnipe` folder in your
 
 ## 4. Buying
 
-WoW only allows a purchase from a real mouse click or key press, so no addon can buy a whole list by itself. Keep clicking **Buy Selected**. Each click does one step, and the button shows what the next click will do:
+WoW only allows a purchase from a real mouse click or key press, so no addon can buy a whole list by itself. Keep clicking **Buy Selected**. Each click does one step. The button always says **Buy Selected** (or **Bid Selected**); the status line just above it shows what the next click will do:
 
 - **Search: \<item>** looks up the live listings, cheapest first.
 - **Buy 3x Item - 1g 20s** buys one listing.
 - Stackable goods (cloth, herbs, ore...) first get a price quote from the server, then show **Confirm 40x Item - 2g 5s**. That takes a second click.
 - When an item has no profitable listings left, it is greyed out as **done** and the next item starts.
 - **Auto-search** (tick box at the top, on by default): when one item is finished, the next selected item is searched automatically, so almost every click buys something. Untick it, or type `/vs auto`, to search each item with a click. If the game ignores automatic searches, the addon asks for a click instead of skipping the item, and switches auto-search off for the session after two misses.
-- **Watch** (top bar): between Full Scans, keeps checking your Buyout deals plus up to 60 **near misses** (items whose cheapest listing was at most 50% above the vendor price at the scan) live, round after round, with a short pause between searches. When something drops below vendor price you hear a sound, get a **New deal** line in chat, and the item is added to the list and ticked. It stops by itself when a Full Scan is possible again (with a sound), or with **Stop watch** / **Buy Selected** / closing the AH. Watch never buys: click **Buy Selected** for that, then **Watch** again.
+- **Watch** (top bar): between Full Scans, keeps checking your Buyout deals plus up to 60 **near misses** (items whose cheapest listing was at most 50% above the vendor price at the scan) live, round after round, with a short pause between searches. When something drops below vendor price you hear a sound, get a **New deal** line in chat, and the item is added to the list and ticked. Watch keeps running while you buy: when it finds a deal, the next **Buy Selected** click buys it (one listing per click, never automatically), and Watch carries on once the item is bought out. If you don't click within 20 s, the deal stays ticked and Watch moves on without waiting for it again. Watch stops by itself when a Full Scan is possible again (with a sound), or with **Stop watch** / **Stop** / closing the AH.
 - In the **Bid deals** tab, Watch checks your bid deals the same way. If a Full Scan is already possible, Watch checks the list just once.
 - **Stop** cancels at any time. A summary of money spent, vendor value and profit is printed in chat.
 
@@ -109,8 +109,8 @@ WoW only allows a purchase from a real mouse click or key press, so no addon can
 
 - Purchases arrive in your **mailbox**, not your bags. Collect them before going to a vendor.
 - Several listings of one item are bought one at a time, most profitable first.
-- Searches wait until the Auction House accepts requests. If the server stays quiet for 4 seconds, the search is started again from scratch automatically (up to 3 tries). If there's still no answer, the item is **not** skipped: the button shows **Search again**.
-- Clicking the button while it says **Searching…** restarts that search right away, and clicking while it says **Checking price…** asks for the price again. No need for **Stop**.
+- Searches wait until the Auction House accepts requests. If the server stays quiet for 4 seconds, the search is started again from scratch automatically (up to 3 tries). If there's still no answer, the item is **not** skipped: the status line shows **Search again**.
+- Clicking the button while the status line says **Searching…** restarts that search right away, and clicking while it says **Checking price…** asks for the price again. No need for **Stop**.
 - If an item isn't found by its ID (e.g. gear with a random bonus like "of the Bear"), it is searched by name, like the AH search box, and every matching variant is checked.
 
 ## Own chat tab

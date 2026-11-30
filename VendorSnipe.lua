@@ -650,17 +650,27 @@ local function ItemName(r)
   return r.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(r.itemID)) or ("item:" .. r.itemID)
 end
 
-local function SetButton(text)
-  if ui and ui.buy then ui.buy:SetText(text) end
-end
-
 local function IdleLabel()
   return (ui and ui.tab == "bid") and "Bid Selected" or "Buy Selected"
 end
 
+-- The Buy button keeps its label at all times (the user asked for that); what the next click
+-- will do is shown in the status line just above it instead.
+local function SetButton(text)
+  if ui and ui.buy then ui.buy:SetText(IdleLabel()) end
+  if ui and ui.status and text then
+    -- "Searching...", "Buying..." describe what is happening; anything else is what a click does
+    ui.status:SetText(text:find("%.%.%.$") and text or ("Next click: " .. text))
+  end
+end
+
 local function SetState(state, label)
   Buy.state, Buy.t = state, GetTime()
-  if label then SetButton(label) end
+  if state == "idle" then
+    if ui and ui.buy then ui.buy:SetText(IdleLabel()) end
+  elseif label then
+    SetButton(label)
+  end
   if ui then ui.stop:SetShown(state ~= "idle") end
 end
 
@@ -746,24 +756,27 @@ local function AutoSearchFailed(reason)
 end
 
 -- Watch: mark the current item with the live result (has profitable listings or not).
+-- Returns true when Watch should offer it for buying right away: a new deal, or one that is ticked.
 local function MarkChecked(has)
   local r = Buy.item
-  if not r then return end
+  if not r then return false end
+  local wasDeal, wasSelected = false, false
   if Buy.mode == "bid" then
-    local wasDeal = false
     for _, b in ipairs(bidResults) do
       if b.itemID == r.itemID then
         if not b.done then wasDeal = true end
+        if b.selected then wasSelected = true end
         b.done, b.selected, b.soldOut = not has, has, not has
       end
     end
     if has and Buy.watching and not wasDeal then
       Buy.watchFound = (Buy.watchFound or 0) + 1
-      Print(string.format("|cff40ff40New bid deal:|r %s is worth bidding on again. It's ticked: click Bid Selected.", r.link or ItemName(r)))
+      Print(string.format("|cff40ff40New bid deal:|r %s is worth bidding on again. Click Bid Selected to bid now.", r.link or ItemName(r)))
       if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master") end
     end
   else
-    local wasDeal = byItem[r.itemID] == r and not r.done
+    wasDeal = byItem[r.itemID] == r and not r.done
+    wasSelected = r.selected and true or false
     r.done, r.selected, r.soldOut = not has, has, not has
     if has and not byItem[r.itemID] then
       -- a near miss became a deal: add it to the Buyout deals list
@@ -774,13 +787,14 @@ local function MarkChecked(has)
     end
     if has and Buy.watching and not wasDeal then
       Buy.watchFound = (Buy.watchFound or 0) + 1
-      Print(string.format("|cff40ff40New deal:|r %s - %d below vendor price, profit %s. It's ticked: click Buy Selected.",
+      Print(string.format("|cff40ff40New deal:|r %s - %d below vendor price, profit %s. Click Buy Selected to buy it now.",
         r.link or ItemName(r), r.qty or 0, Money(r.profit or 0)))
       if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master") end
     end
   end
   if has then Buy.checkFound = (Buy.checkFound or 0) + 1 end
   Buy.checkedThis = true
+  return has and (not wasDeal or wasSelected) and not (Buy.watchSkipped and Buy.watchSkipped[r.itemID])
 end
 
 
@@ -818,7 +832,8 @@ function NextItem()
         return
       end
       -- round finished: start the next one after a short pause
-      C_Timer.After(5, function() if Buy.watching then StartWatchPass() end end)
+      local pass = Buy.watchPass
+      C_Timer.After(5, function() if Buy.watching and Buy.watchPass == pass then StartWatchPass() end end)
       return
     end
     Print("Done with all selected items. Click Watch to keep looking for new listings below vendor price until the next Full Scan.")
@@ -842,12 +857,18 @@ function NextItem()
   end
 end
 
+local WATCH_OFFER_WAIT = 20   -- seconds Watch waits for a Buy click on a deal before moving on
+
 local function ShowOffer()
   local o = Buy.offers and Buy.offers[1]
-  if Buy.checking and o then
-    MarkChecked(true)
-    NextItem()
-    return
+  if Buy.checking and o and not Buy.checkedThis then
+    local offer = MarkChecked(true)
+    if not (offer and Buy.watching and not Buy.watchOnce) then
+      NextItem()
+      return
+    end
+    -- Watch found something to buy: the next Buy click buys it (see below). Watch carries on
+    -- after this item's listings are bought, or after WATCH_OFFER_WAIT s without a click.
   end
   if not o then
     -- several variants of this item (e.g. different random bonuses) found by name: do the next one
@@ -867,9 +888,27 @@ local function ShowOffer()
     return
   end
   if (o.total or o.cost) > GetMoney() then
+    if Buy.watching and Buy.checking then
+      Print("Not enough gold for " .. ItemName(Buy.item) .. " (" .. Money(o.total or o.cost) .. "). It stays ticked; Watch continues.")
+      NextItem()
+      return
+    end
     Print("Not enough gold for the next purchase (" .. Money(o.total or o.cost) .. "). Stopping.")
     ResetBuy()
     return
+  end
+  if Buy.watching and Buy.checking then
+    -- don't let an unattended deal hold up Watch: after a while it stays ticked and Watch moves on
+    local item = Buy.item
+    C_Timer.After(WATCH_OFFER_WAIT, function()
+      if not (Buy.watching and Buy.checking and Buy.item == item) then return end
+      if Buy.state ~= "ready" or GetTime() - Buy.t < WATCH_OFFER_WAIT - 0.5 then return end
+      Buy.watchSkipped = Buy.watchSkipped or {}
+      Buy.watchSkipped[item.itemID] = true
+      Print(string.format("%s not bought within %d s - it stays ticked and Watch carries on (it won't wait for it again this Watch).",
+        ItemName(item), WATCH_OFFER_WAIT))
+      NextItem()
+    end)
   end
   if o.kind == "bid" then
     SetState("ready", string.format("Bid %s on %dx %s (%s)", ShortMoney(o.cost), o.qty, ItemName(Buy.item), TIME_LABELS[o.timeLeft] or "?"))
@@ -1310,11 +1349,19 @@ local function BuyClick()
   if phase == "waiting" or phase == "copying" then Print("Wait until the scan data is copied (a few seconds).") return end
   local st = Buy.state
   D("Buy click, state:", st)
-  if Buy.watching and (st == "idle" or Buy.checking) then
-    -- buying needs your clicks: stop watching first, then buy what's ticked
-    StopWatch("paused for buying - click Watch again afterwards")
-    if Buy.state ~= "idle" then ResetBuy(true) end
-    st = Buy.state
+  if Buy.watching then
+    -- Watch keeps running while you buy: a click buys the deal Watch has found (state "ready" /
+    -- "confirm"). Clicks while it is still looking never disturb the search.
+    if st == "idle" then
+      StartWatchPass()   -- between rounds: start the next round right away
+      return
+    elseif st == "next" then
+      Buy.auto = true
+      Search()
+      return
+    elseif st == "searching" then
+      return
+    end
   end
   if st == "idle" then
     wipe(Buy.queue)
@@ -1427,6 +1474,7 @@ function StopWatch(reason)
   else
     Print(string.format("Watch %s (%d new deals found).", reason or "stopped", Buy.watchFound or 0))
   end
+  if (Buy.count or 0) > 0 or (Buy.accidentalBids or 0) > 0 then Summary() end
 end
 
 function StartWatchPass()
@@ -1457,7 +1505,7 @@ function StartWatchPass()
   if #Buy.queue == 0 then StopWatch("stopped: nothing to watch - run a Full Scan first") return end
   Buy.watchPass = (Buy.watchPass or 0) + 1
   Buy.checking, Buy.checkFound, Buy.checkTotal = true, 0, #Buy.queue
-  Buy.spent, Buy.value, Buy.count, Buy.items, Buy.item, Buy.sessionMoney = 0, 0, 0, 0, nil, nil
+  Buy.item = nil   -- purchase totals (Buy.spent, ...) add up over the whole Watch
   local left = CooldownLeft()
   if Buy.watchOnce then
     SetStatus("Checking %d items live (one round, a Full Scan is already possible)...", #Buy.queue)
@@ -1481,13 +1529,16 @@ local function ToggleWatch()
   Buy.mode = (ui and ui.tab == "bid") and "bid" or "buyout"
   Buy.watching, Buy.watchPass, Buy.watchFound = true, 0, 0
   Buy.watchOnce = CooldownLeft() <= 0
+  Buy.watchSkipped = {}
+  Buy.spent, Buy.value, Buy.count, Buy.items, Buy.accidentalBids = 0, 0, 0, 0, 0
+  Buy.sessionMoney, Buy.limbo = GetMoney(), nil
   if ui and ui.watchBtn then ui.watchBtn:SetText("Stop watch") end
   if Buy.watchOnce then
     Print("A Full Scan is possible right now, so Watch checks the list once (nothing is bought). Tip: a new Full Scan finds brand-new items too.")
   elseif Buy.mode == "bid" then
-    Print(string.format("Watching your bid deals until the next Full Scan. Nothing is bid automatically; items worth bidding on are ticked and announced."))
+    Print("Watching your bid deals until the next Full Scan. When one is worth bidding on you hear a sound - click Bid Selected to bid while Watch keeps going.")
   else
-    Print(string.format("Watching %d deal items and %d near misses (cheapest listing up to 50%% above vendor price) until the next Full Scan. Nothing is bought; new deals are ticked and announced.",
+    Print(string.format("Watching %d deal items and %d near misses (cheapest listing up to 50%% above vendor price) until the next Full Scan. When a deal shows up you hear a sound - click Buy Selected to buy it while Watch keeps going.",
       #results, #(VendorSnipeDB.watchItems or {})))
   end
   StartWatchPass()
