@@ -728,9 +728,6 @@ local function Summary()
   elseif Buy.sessionMoney then
     Print("Nothing was bought in this run.")
   end
-  if (Buy.accidentalBids or 0) > 0 then
-    Print(string.format("%d listings were taken as bids instead of buyouts - see the AH Bids tab. They are not counted above.", Buy.accidentalBids))
-  end
   if balance and balance ~= Buy.spent then
     Print(string.format("Note: your gold changed by %s%s during this run in total (other gold changes, e.g. mail or repairs, are included there).",
       balance > 0 and "-" or "+", Money(math.abs(balance))))
@@ -746,7 +743,7 @@ ResetBuy = function(silent)
   Buy.offers, Buy.item, Buy.key = nil, nil, nil
   Buy.spent, Buy.value, Buy.count, Buy.items = 0, 0, 0, 0
   Buy.sessionMoney, Buy.inflight, Buy.money, Buy.confirmWait = nil, nil, nil, nil
-  Buy.accidentalBids = 0
+
   Buy.checking = false
   if Buy.watching and StopWatch then StopWatch("stopped") end
   SetState("idle", IdleLabel())
@@ -1287,33 +1284,11 @@ end
 
 local RecordPurchase
 function RecordPurchase(o, spent, item, late)
-  -- Quantity received. A purchase can never deliver more than the listing had, so:
-  --  * charge matches the quote (per-item or full listing price) -> the full quantity
-  --  * MORE gold left than this listing costs -> another charge landed in the same gold update:
-  --    count only this listing's price; the rest shows up in the summary's gold-change note
-  --  * LESS gold left -> only part was filled: scale the quantity down
+  -- A buyout from the Buyout deals tab is always a buyout of the whole listing (items) or of the
+  -- confirmed quantity (stackable goods). So: quantity = the listing's quantity, paid = the gold
+  -- that really left your bags, profit = vendor value of that quantity - paid.
   local qty = o.qty
-  local function near(a, b) return math.abs(a - b) <= math.max(1, b * 0.01) end
-  local full = o.total or o.cost          -- what the whole listing costs
-  if o.kind == "item" and o.qty > 1 and near(spent, o.cost) and not near(spent, full) then
-    -- only the per-item price left the bags: the server took it as a BID on the stack, not a buyout
-    Buy.accidentalBids = (Buy.accidentalBids or 0) + 1
-    Print(string.format("|cffffd100Not bought:|r %s x%d was taken as a BID of %s (not a buyout). Check the AH Bids tab: you win it if nobody outbids you, otherwise the gold comes back by mail.",
-      ItemName(item), o.qty, Money(spent)))
-    return
-  end
-  local exact = near(spent, full) or (o.qty == 1 and near(spent, o.cost))
-  local note, extra = "", 0
-  if not exact and full > 0 then
-    if spent > full then
-      D("charge", spent, "is more than this purchase costs", full, "- counting", full)
-      extra, spent = spent - full, full
-    else
-      qty = math.max(0, math.floor(o.qty * spent / full + 0.5))
-      note = " (quoted " .. Money(full) .. ", partly filled)"
-    end
-  end
-  local value = (o.value / math.max(o.qty, 1)) * qty
+  local value = o.value
   Buy.spent, Buy.value, Buy.count, Buy.items = Buy.spent + spent, Buy.value + value, Buy.count + 1, Buy.items + qty
   if o.kind == "bid" then
     session.bids, session.bidHeld, session.bidValue = session.bids + 1, session.bidHeld + spent, session.bidValue + value
@@ -1324,20 +1299,11 @@ function RecordPurchase(o, spent, item, late)
   UpdateSession()
   local prefix = late and "Late confirmation: " or ""
   if o.kind == "bid" then
-    Print(string.format("%sBid placed on %dx %s: %s held%s (%s left). You win it if nobody outbids you.",
-      prefix, qty, ItemName(item), Money(spent), note, TIME_LABELS[o.timeLeft] or "?"))
+    Print(string.format("%sBid placed on %dx %s: %s held (%s left). You win it if nobody outbids you.",
+      prefix, qty, ItemName(item), Money(spent), TIME_LABELS[o.timeLeft] or "?"))
   else
-    Print(string.format("%sBought %dx %s, paid %s%s (vendor value %s, profit %s).",
-      prefix, qty, ItemName(item), Money(spent), note, Money(value), Money(value - spent)))
-  end
-  -- the extra gold may be a delayed charge for a purchase we had given up waiting for
-  local L = Buy.limbo
-  if extra > 0 and L and L.o ~= o then
-    local lfull = L.o.total or L.o.cost
-    if near(extra, L.o.cost) or near(extra, lfull) then
-      Buy.limbo = nil
-      RecordPurchase(L.o, extra, L.item, true)
-    end
+    Print(string.format("%sBought %dx %s, paid %s (vendor value %s, profit %s).",
+      prefix, qty, ItemName(item), Money(spent), Money(value), Money(value - spent)))
   end
 end
 
@@ -1522,7 +1488,7 @@ function StopWatch(reason)
   else
     Print(string.format("Watch %s (%d new deals found).", reason or "stopped", Buy.watchFound or 0))
   end
-  if (Buy.count or 0) > 0 or (Buy.accidentalBids or 0) > 0 then Summary() end
+  if (Buy.count or 0) > 0 then Summary() end
 end
 
 function StartWatchPass()
@@ -1578,7 +1544,7 @@ local function ToggleWatch()
   Buy.watching, Buy.watchPass, Buy.watchFound = true, 0, 0
   Buy.watchOnce = CooldownLeft() <= 0
   Buy.watchSkipped = {}
-  Buy.spent, Buy.value, Buy.count, Buy.items, Buy.accidentalBids = 0, 0, 0, 0, 0
+  Buy.spent, Buy.value, Buy.count, Buy.items = 0, 0, 0, 0
   Buy.sessionMoney, Buy.limbo = GetMoney(), nil
   if ui and ui.watchBtn then ui.watchBtn:SetText("Stop watch") end
   if Buy.watchOnce then
