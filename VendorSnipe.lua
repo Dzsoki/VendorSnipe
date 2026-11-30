@@ -1309,7 +1309,7 @@ end
 
 local function Finalize(spent)
   local o = Buy.inflight
-  Buy.inflight, Buy.money, Buy.confirmWait = nil, nil, nil
+  Buy.inflight, Buy.money, Buy.confirmWait, Buy.settle = nil, nil, nil, nil
   if Buy.offers and Buy.offers[1] == o then table.remove(Buy.offers, 1) end
   if o then RecordPurchase(o, spent, Buy.item) end
   ShowOffer()
@@ -1323,11 +1323,28 @@ local function DropInflight(msg)
   ShowOffer()
 end
 
+local SETTLE_TIME = 1.5   -- seconds without further gold changes before a purchase is counted
+
 -- Called by success events and by gold changes while a purchase is in flight.
 local function CheckBought()
   if Buy.state ~= "buying" or not Buy.money or not Buy.inflight then return end
   local spent = Buy.money - GetMoney()
-  if spent > 0 then Finalize(spent) return end
+  if spent > 0 then
+    -- A purchase from several sellers (stackable goods) takes the gold in several steps. Count it
+    -- once the whole quoted price has left, or once no more gold has left for SETTLE_TIME seconds,
+    -- so the purchase is never counted with only part of what was paid.
+    local o = Buy.inflight
+    local quoted = o.total or o.cost or 0
+    if quoted > 0 and spent >= quoted * 0.99 then Finalize(spent) return end
+    local token = {}
+    Buy.settle = token
+    D("gold left so far", spent, "of quoted", quoted, "- waiting for the rest")
+    C_Timer.After(SETTLE_TIME, function()
+      if Buy.settle ~= token or Buy.state ~= "buying" or Buy.inflight ~= o or not Buy.money then return end
+      Finalize(Buy.money - GetMoney())
+    end)
+    return
+  end
   -- the game reported success but the gold hasn't changed yet: wait for it (max 3 s)
   if not Buy.confirmWait then
     Buy.confirmWait = true
