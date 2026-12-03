@@ -853,6 +853,7 @@ function NextItem()
   end
   Buy.item = table.remove(Buy.queue, 1)
   Buy.checkedThis = false
+  Buy.failedAuctions = nil
   Buy.offers, Buy.key, Buy.keys, Buy.keyIdx, Buy.token = nil, nil, nil, 0, nil
   Buy.browsed, Buy.variants, Buy.waitSend = false, false, nil
   Buy.searchAttempts = 1
@@ -951,10 +952,12 @@ local function ShowOffer()
   if o.kind == "bid" then
     SetState("ready", string.format("Bid %s on %dx %s (%s)", ShortMoney(o.cost), o.qty, ItemName(Buy.item), TIME_LABELS[o.timeLeft] or "?"))
   else
-    if o.kind == "item" then
-      -- one item per purchase; the listing may have more left for the next clicks
-      local left = o.qty > 1 and string.format(" (%d left in this listing)", o.qty) or ""
-      SetState("ready", string.format("Buy 1x %s - %s%s", ItemName(Buy.item), ShortMoney(o.unit or o.cost), left))
+    if o.kind == "item" and o.buyQty < o.qty then
+      SetState("ready", string.format("Buy 1x %s - %s (%d in this row, one per click)", ItemName(Buy.item),
+        ShortMoney(o.total), o.qty))
+    elseif o.kind == "item" then
+      SetState("ready", string.format("Buy %dx %s - %s (%s each)", o.buyQty, ItemName(Buy.item), ShortMoney(o.total),
+        ShortMoney(o.unit)))
     else
       local total = o.total or o.cost
       SetState("ready", string.format("Buy %dx %s - %s (avg %s)", o.qty, ItemName(Buy.item), ShortMoney(total),
@@ -1078,13 +1081,12 @@ local function OnItemResults()
       -- Profit uses the per-item reading; the min() keeps it safe should a listing ever be a total.
       local profit = math.min(value - info.buyoutAmount, value - info.buyoutAmount * q)
       D("  #" .. i, "qty", q, "buyout", info.buyoutAmount, "vendor value", value, "profit", profit)
-      if profit >= min then
-        -- A listing of several items (e.g. "11x Manual") is sold ONE item per purchase at the
-        -- per-item buyout (user-verified: 1 item arrived, one item's price was charged). So the
-        -- offer stays until all its items are bought, one click each. qty = items left in it.
-        offers[#offers + 1] = { kind = "item", auctionID = info.auctionID, cost = info.buyoutAmount,
-                                unit = info.buyoutAmount, total = info.buyoutAmount,
-                                qty = q, value = value, profit = profit }
+      if profit >= min and not (Buy.failedAuctions and Buy.failedAuctions[info.auctionID]) then
+        local stack = select(7, GetSellPrice(info.itemLink or r.itemID)) or 1
+        local buyQty = (stack > 1) and q or 1
+        offers[#offers + 1] = { kind = "item", auctionID = info.auctionID, unit = info.buyoutAmount,
+                                cost = info.buyoutAmount * buyQty, total = info.buyoutAmount * buyQty,
+                                qty = q, buyQty = buyQty, value = value, profit = profit }
       end
     end
   end
@@ -1296,8 +1298,8 @@ function RecordPurchase(o, spent, item, late)
   local value = o.value
   local paid = o.total or o.cost
   if o.kind == "item" then
-    qty, paid = 1, o.unit or o.cost
-    value = o.value / math.max(o.qty, 1)
+    qty, paid = o.buyQty, o.total
+    value = o.value / math.max(o.qty, 1) * o.buyQty
   end
   if spent ~= paid then D("gold change seen", spent, "listing price", paid, "- counting the listing price") end
   spent = paid
@@ -1319,19 +1321,25 @@ function RecordPurchase(o, spent, item, late)
   end
 end
 
+local function SearchAgain()
+  local item = Buy.item
+  Buy.offers = nil
+  SetState("next", "Search: " .. ItemName(item))
+  C_Timer.After(0.3, function()
+    if Buy.state ~= "next" or Buy.item ~= item then return end
+    Buy.auto, Buy.searchAttempts = true, 1
+    RestartSearch()
+  end)
+end
+
 local function Finalize(spent)
   local o = Buy.inflight
   Buy.inflight, Buy.money, Buy.confirmWait = nil, nil, nil
   if o then RecordPurchase(o, spent, Buy.item) end
-  if Buy.offers and Buy.offers[1] == o then
-    if o.kind == "item" and o.qty > 1 then
-      -- one item bought; the rest of the listing is still for sale: the next click buys the next one
-      local each = o.value / o.qty
-      o.qty, o.value = o.qty - 1, o.value - each
-      o.profit = o.value - (o.unit or o.cost) * o.qty
-    else
-      table.remove(Buy.offers, 1)
-    end
+  if Buy.offers and Buy.offers[1] == o then table.remove(Buy.offers, 1) end
+  if o and o.kind == "item" and o.buyQty < o.qty then
+    SearchAgain()
+    return
   end
   ShowOffer()
 end
@@ -1369,6 +1377,11 @@ local function CheckBought()
 end
 
 local function OnFailed(reason)
+  local failed = Buy.inflight or (Buy.offers and Buy.offers[1])
+  if failed and failed.auctionID then
+    Buy.failedAuctions = Buy.failedAuctions or {}
+    Buy.failedAuctions[failed.auctionID] = true
+  end
   if Buy.state == "buying" and Buy.inflight and Buy.money then
     -- remember it: if the gold still leaves later, it's counted as a late confirmation
     Buy.limbo = { o = Buy.inflight, item = Buy.item, t = GetTime() }
@@ -1376,7 +1389,19 @@ local function OnFailed(reason)
   Buy.inflight, Buy.money, Buy.confirmWait = nil, nil, nil
   if Buy.offers then table.remove(Buy.offers, 1) end
   Print((Buy.mode == "bid" and "Bid failed" or "Purchase failed") .. (reason and (": " .. reason) or "") .. ", skipping that listing.")
+  if failed and failed.kind == "item" and failed.buyQty and failed.buyQty < failed.qty then
+    SearchAgain()
+    return
+  end
   ShowOffer()
+end
+
+local function GiveUpLater(o)
+  C_Timer.After(STEP_TIMEOUT, function()
+    if Buy.state == "buying" and Buy.inflight == o then
+      OnFailed("no answer from the server within " .. STEP_TIMEOUT .. " s")
+    end
+  end)
 end
 
 local function BuyClick()
@@ -1440,14 +1465,16 @@ local function BuyClick()
       D("PlaceBid (bid) auctionID", o.auctionID, "amount", o.cost)
       SafeCall(C_AuctionHouse.PlaceBid, o.auctionID, o.cost)
       SetState("buying", "Bidding...")
+      GiveUpLater(o)
     elseif o.kind == "item" then
       -- One purchase = one item at the per-item buyout (the server sells listings of several
       -- items one at a time), exactly like the Auction House's own Buy button.
-      local amount = o.unit or o.cost
-      Print("Buying 1x " .. ItemName(Buy.item) .. " for " .. Money(amount) .. "...")
-      D("PlaceBid (buyout) auctionID", o.auctionID, "amount", amount, "per item", o.cost, "qty", o.qty)
+      local amount = o.total
+      Print("Buying " .. o.buyQty .. "x " .. ItemName(Buy.item) .. " for " .. Money(amount) .. "...")
+      D("PlaceBid (buyout) auctionID", o.auctionID, "amount", amount, "per item", o.unit, "qty", o.buyQty, "of", o.qty)
       SafeCall(C_AuctionHouse.PlaceBid, o.auctionID, amount)
       SetState("buying", "Buying...")
+      GiveUpLater(o)
     else
       Print("Requesting final price for " .. o.qty .. "x " .. ItemName(Buy.item) .. "...")
       D("StartCommoditiesPurchase", o.itemID, "qty", o.qty)
@@ -2240,6 +2267,14 @@ handlers.ADDON_ACTION_FORBIDDEN = handlers.ADDON_ACTION_BLOCKED
 
 function handlers.UI_ERROR_MESSAGE(_, msg)
   if Buy.state ~= "idle" and Buy.state ~= "next" then Print("Game error: " .. tostring(msg)) end
+  local o = Buy.inflight
+  if Buy.state == "buying" and o and o.kind ~= "commodity" then
+    C_Timer.After(1, function()
+      if Buy.state == "buying" and Buy.inflight == o and Buy.money and Buy.money - GetMoney() <= 0 then
+        OnFailed(tostring(msg))
+      end
+    end)
+  end
 end
 
 function handlers.COMMODITY_PRICE_UPDATED(unitPrice, totalPrice)
