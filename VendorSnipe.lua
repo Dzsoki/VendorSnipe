@@ -926,7 +926,7 @@ local function ShowOffer()
     NextItem()
     return
   end
-  if (o.total or o.cost) > GetMoney() then
+  if ((o.kind == "item") and o.unit or (o.total or o.cost)) > GetMoney() then
     if Buy.watching and Buy.checking then
       Print("Not enough gold for " .. ItemName(Buy.item) .. " (" .. Money(o.total or o.cost) .. "). It stays ticked; Watch continues.")
       NextItem()
@@ -953,8 +953,8 @@ local function ShowOffer()
     SetState("ready", string.format("Bid %s on %dx %s (%s)", ShortMoney(o.cost), o.qty, ItemName(Buy.item), TIME_LABELS[o.timeLeft] or "?"))
   else
     if o.kind == "item" then
-      local left = o.qty > 1 and string.format(" (%d listed, one per click)", o.qty) or ""
-      SetState("ready", string.format("Buy 1x %s - %s%s", ItemName(Buy.item), ShortMoney(o.unit), left))
+      SetState("ready", string.format("Buy %dx %s - %s (%s each)", o.qty, ItemName(Buy.item),
+        ShortMoney(o.unit * o.qty), ShortMoney(o.unit)))
     else
       local total = o.total or o.cost
       SetState("ready", string.format("Buy %dx %s - %s (avg %s)", o.qty, ItemName(Buy.item), ShortMoney(total),
@@ -1284,19 +1284,19 @@ end
 
 local RecordPurchase
 function RecordPurchase(o, spent, item, late)
-  -- A buyout from the Buyout deals tab is always a buyout of the whole listing (items) or of the
-  -- confirmed quantity (stackable goods). The purchase itself is confirmed by gold leaving the bags
-  -- (or the game's success event), but the amount paid is the listing's price: the gold change
-  -- seen at that moment can be only part of it (e.g. one item's price for a stack of 11).
-  -- So: profit = (vendor price - buyout price per item) x quantity = vendor value - listing price.
   local qty = o.qty
   local value = o.value
   local paid = o.total or o.cost
   if o.kind == "item" then
-    qty, paid = 1, o.unit
-    value = o.value / math.max(o.qty, 1)
+    qty = math.max(1, math.min(o.qty, math.floor(spent / math.max(o.unit, 1) + 0.5)))
+    paid = o.unit * qty
+    value = o.value / math.max(o.qty, 1) * qty
+    if (o.batch or 1) > 1 and qty < o.batch then
+      Print(string.format("The Auction House sold %d of the %d %s asked for in this click. Click Buy again for the rest.",
+        qty, o.batch, ItemName(item)))
+    end
   end
-  if spent ~= paid then D("gold change seen", spent, "listing price", paid, "- counting the listing price") end
+  if spent ~= paid then D("gold change seen", spent, "counted", paid) end
   spent = paid
   Buy.spent, Buy.value, Buy.count, Buy.items = Buy.spent + spent, Buy.value + value, Buy.count + 1, Buy.items + qty
   if o.kind == "bid" then
@@ -1314,6 +1314,7 @@ function RecordPurchase(o, spent, item, late)
     Print(string.format("%sBought %dx %s, paid %s (vendor value %s, profit %s).",
       prefix, qty, ItemName(item), Money(spent), Money(value), Money(value - spent)))
   end
+  return qty
 end
 
 local function SearchAgain()
@@ -1329,10 +1330,10 @@ end
 
 local function Finalize(spent)
   local o = Buy.inflight
-  Buy.inflight, Buy.money, Buy.confirmWait = nil, nil, nil
-  if o then RecordPurchase(o, spent, Buy.item) end
+  Buy.inflight, Buy.money, Buy.confirmWait, Buy.settle = nil, nil, nil, nil
+  local bought = o and RecordPurchase(o, spent, Buy.item)
   if Buy.offers and Buy.offers[1] == o then table.remove(Buy.offers, 1) end
-  if o and o.kind == "item" and o.qty > 1 then
+  if o and o.kind == "item" and (bought or 1) < o.qty then
     SearchAgain()
     return
   end
@@ -1348,11 +1349,23 @@ local function DropInflight(msg)
 end
 
 -- Called by success events and by gold changes while a purchase is in flight.
+local BATCH_SETTLE = 1.5
+
 local function CheckBought()
   if Buy.state ~= "buying" or not Buy.money or not Buy.inflight then return end
   local spent = Buy.money - GetMoney()
   if spent > 0 then
-    Finalize(spent)   -- gold left: the purchase went through (RecordPurchase counts the listing price)
+    local o = Buy.inflight
+    if o.kind ~= "item" or (o.batch or 1) <= 1 or spent >= o.unit * o.batch * 0.99 then
+      Finalize(spent)
+      return
+    end
+    local token = {}
+    Buy.settle = token
+    C_Timer.After(BATCH_SETTLE, function()
+      if Buy.settle ~= token or Buy.state ~= "buying" or Buy.inflight ~= o or not Buy.money then return end
+      Finalize(Buy.money - GetMoney())
+    end)
     return
   end
   -- the game reported success but the gold hasn't changed yet: wait for it (max 3 s)
@@ -1474,16 +1487,15 @@ local function BuyClick()
       SetState("buying", "Bidding...")
       GiveUpLater(o)
     elseif o.kind == "item" then
-      -- One purchase = one item at the per-item buyout (the server sells listings of several
-      -- items one at a time), exactly like the Auction House's own Buy button.
       if not AuctionHouseReady() then
-        SetButton("Buy 1x " .. ItemName(Buy.item) .. " (the Auction House was busy, click again)")
+        SetButton("Buy " .. o.qty .. "x " .. ItemName(Buy.item) .. " (the Auction House was busy, click again)")
         return
       end
-      local amount = o.unit
-      Print("Buying 1x " .. ItemName(Buy.item) .. " for " .. Money(amount) .. "...")
-      D("PlaceBid (buyout) auctionID", o.auctionID, "amount", amount, "listed", o.qty)
-      SafeCall(C_AuctionHouse.PlaceBid, o.auctionID, amount)
+      local n = math.max(1, math.min(o.qty, math.floor(GetMoney() / math.max(o.unit, 1))))
+      o.batch = n
+      Print(string.format("Buying %dx %s for %s (%s each)...", n, ItemName(Buy.item), Money(o.unit * n), Money(o.unit)))
+      D("PlaceBid (buyout) auctionID", o.auctionID, "amount", o.unit, "times", n, "listed", o.qty)
+      for _ = 1, n do SafeCall(C_AuctionHouse.PlaceBid, o.auctionID, o.unit) end
       SetState("buying", "Buying...")
       GiveUpLater(o)
     else
