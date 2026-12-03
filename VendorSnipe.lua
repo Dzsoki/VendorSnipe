@@ -926,15 +926,22 @@ local function ShowOffer()
     NextItem()
     return
   end
-  if ((o.kind == "item") and o.unit or (o.total or o.cost)) > GetMoney() then
-    if Buy.watching and Buy.checking then
-      Print("Not enough gold for " .. ItemName(Buy.item) .. " (" .. Money(o.total or o.cost) .. "). It stays ticked; Watch continues.")
+  local function priceOfOne(x) return (x.kind == "item") and x.unit or (x.total or x.cost) end
+  if priceOfOne(o) > GetMoney() then
+    local skipped = 0
+    while o and priceOfOne(o) > GetMoney() do
+      table.remove(Buy.offers, 1)
+      skipped = skipped + 1
+      o = Buy.offers[1]
+    end
+    if o then
+      Print(string.format("Not enough gold for %d listing(s) of %s - left them on the Auction House, buying the ones you can afford.",
+        skipped, ItemName(Buy.item)))
+    else
+      Print("Not enough gold for any listing of " .. ItemName(Buy.item) .. " - left it on the Auction House, moving on.")
       NextItem()
       return
     end
-    Print("Not enough gold for the next purchase (" .. Money(o.total or o.cost) .. "). Stopping.")
-    ResetBuy()
-    return
   end
   if Buy.watching and Buy.checking then
     -- don't let an unattended deal hold up Watch: after a while it stays ticked and Watch moves on
@@ -1117,16 +1124,30 @@ local function OnCommodityResults()
   local n = SafeCall(C_AuctionHouse.GetNumCommoditySearchResults, r.itemID) or 0
   D("commodity results:", n)
   if n == 0 then NoResults() return end
-  local qty, cost = 0, 0
+  local qty, cost, budget, short = 0, 0, GetMoney(), false
   for i = 1, n do
     local info = SafeCall(C_AuctionHouse.GetCommoditySearchResultInfo, r.itemID, i)
     if not info or not info.unitPrice or info.unitPrice >= r.vendor then break end   -- sorted cheapest first
     local avail = (info.quantity or 0) - (info.numOwnerItems or 0)
     D("  #" .. i, "unit", info.unitPrice, "avail", avail, "vendor", r.vendor)
     if avail > 0 then
-      qty = qty + avail
-      cost = cost + avail * info.unitPrice
+      local take = math.min(avail, math.floor((budget - cost) / info.unitPrice))
+      if take < avail then short = true end
+      if take > 0 then
+        qty = qty + take
+        cost = cost + take * info.unitPrice
+      end
+      if short then break end
     end
+  end
+  if short and qty == 0 then
+    Print("Not enough gold for even one " .. ItemName(r) .. " - left it on the Auction House, moving on.")
+    Buy.offers = {}
+    ShowOffer()
+    return
+  elseif short then
+    Print(string.format("Not enough gold for all cheap %s - buying the %d you can afford, the rest stays on the Auction House.",
+      ItemName(r), qty))
   end
   Buy.offers = {}
   local value = r.vendor * qty
@@ -2309,7 +2330,11 @@ function handlers.COMMODITY_PRICE_UPDATED(unitPrice, totalPrice)
       ShortMoney((unitPrice and unitPrice > 0) and unitPrice or (totalPrice / math.max(o.qty, 1)))))
   else
     C_AuctionHouse.CancelCommoditiesPurchase()
-    OnFailed("price changed to " .. Money(totalPrice or 0) .. ", no longer profitable")
+    if totalPrice and totalPrice > GetMoney() then
+      OnFailed("the server's price " .. Money(totalPrice) .. " is more than your gold")
+    else
+      OnFailed("price changed to " .. Money(totalPrice or 0) .. ", no longer profitable")
+    end
   end
 end
 

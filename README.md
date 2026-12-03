@@ -61,6 +61,7 @@ WoW only allows a purchase from a real mouse click or key press, so no addon can
 
 - **Search: \<item>** looks up the live listings, cheapest first.
 - **Buy 11x Item - 1g 37s (12s 47c each)**: one click buys every item of that listing (scrolls, patterns, manuals...). The Auction House sells these one item per purchase, so the click sends a purchase for each item; what was really bought is counted from the gold that left your bags. If the game accepts only some of them, chat says how many and the next click buys the rest.
+- Not enough gold for everything? It buys as many as you can afford and leaves the rest on the Auction House; listings you can't afford at all are skipped instead of stopping the run.
 - If a purchase gets no answer within 4 seconds, or the game reports an error, the item is searched again and the next click tries once more. An auction is only skipped after 3 failed tries.
 - Stackable goods (cloth, herbs, ore...) first get a price quote from the server, then show **Confirm 40x Item - 2g 5s**. That takes a second click.
 - When an item has no profitable listings left, it is greyed out as **done** and the next item starts.
