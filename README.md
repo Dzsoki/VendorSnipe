@@ -60,9 +60,8 @@ To update, download the new zip and replace the old `VendorSnipe` folder in your
 WoW only allows a purchase from a real mouse click or key press, so no addon can buy a whole list by itself. Keep clicking **Buy Selected**. Each click does one step. The button always says **Buy Selected** (or **Bid Selected**); the status line just above it shows what the next click will do:
 
 - **Search: \<item>** looks up the live listings, cheapest first.
-- **Buy 5x Item - 1g 2s (20s 40c each)** buys a whole stack in one click (scrolls, potions and other items that stack).
-- **Buy 1x Item - 12s 47c (11 in this row, one per click)**: items that don't stack (recipes, patterns, manuals, gear) are separate auctions, so each click buys one. After each purchase the item is searched again, so the next click buys the next one.
-- If a purchase gets no answer within 8 seconds, or the game reports an error, that auction is skipped automatically and buying continues; no extra click needed.
+- **Buy 1x Item - 12s 47c (11 listed, one per click)**: the Auction House sells these listings (recipes, patterns, manuals, scrolls, gear...) one item per purchase, so each click buys one. After each purchase the item is searched again, so the next click buys the next one.
+- If a purchase gets no answer within 4 seconds, or the game reports an error, the item is searched again and the next click tries once more. An auction is only skipped after 3 failed tries.
 - Stackable goods (cloth, herbs, ore...) first get a price quote from the server, then show **Confirm 40x Item - 2g 5s**. That takes a second click.
 - When an item has no profitable listings left, it is greyed out as **done** and the next item starts.
 - **Auto-search** (tick box at the top, on by default): when one item is finished, the next selected item is searched automatically, so almost every click buys something. Untick it, or type `/vs auto`, to search each item with a click. If the game ignores automatic searches, the addon asks for a click instead of skipping the item, and switches auto-search off for the session after two misses.
